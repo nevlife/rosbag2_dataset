@@ -201,6 +201,33 @@ def test_array_size_beyond_index():
         compile_decoder('demo/Huge', f'uint8[{1 << 64}] values')(b'\x00\x01\x00\x00')
 
 
+@pytest.mark.parametrize('endian', ['<', '>'])
+@pytest.mark.parametrize('text', ['', 'a', 'ab', '\u65e5\u672c\u8a9e\U0001d11e'])
+def test_wstring_layouts(endian, text):
+    schema = 'wstring first\nuint8 flag\nwstring[] more\nuint32 tail\n'
+    decoder = compile_decoder('demo/msg/Wide', schema)
+    for two_bytes in (False, True):
+        builder = CdrBuilder(endian)
+
+        def wstring(value):
+            if not two_bytes:
+                return builder.wstring(value)
+            data = value.encode('utf-16-le' if endian == '<' else 'utf-16-be')
+            builder.put('I', len(data))
+            builder.data.extend(data)
+
+        wstring(text)
+        builder.put('B', 7)
+        builder.put('I', 2)
+        wstring(text)
+        wstring('x')
+        builder.put('I', 9)
+        message = decoder(builder.payload())
+        assert message.to_dict() == {'first': text, 'flag': 7, 'more': [text, 'x'], 'tail': 9}
+        with pytest.raises(ValueError):
+            decoder(builder.payload()[:-4])
+
+
 @pytest.mark.parametrize('typename', ['WStrings', 'Empty'])
 def test_ros_wstrings_and_empty(ros, typename):
     from pathlib import Path

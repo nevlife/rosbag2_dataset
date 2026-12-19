@@ -28,6 +28,8 @@ add the same entries to `CHANGELOG.rst`.
 ### Bugfixes
 
 - `BagDataset` with `sync` returned the last message for an optional topic beyond tolerance; it is now `None`. Synced samples also carry `'@time'`
+- A message of bags that Lyrical records with rmw_cyclonedds_cpp failed to decode when it had a `wstring`: that RMW writes 2 bytes per unit, others 4; both are read
+- Rewriting a bag that MCAP 2.1 (Lyrical) wrote could end at a chunk without messages and give an empty bag
 
 ### Refactoring
 

@@ -21,6 +21,7 @@
 """Compile ros2msg definitions into XCDR1 buffer decoders."""
 
 from functools import lru_cache
+import itertools
 import keyword
 import re
 import struct
@@ -106,9 +107,18 @@ def _definitions(name, text):
     return parsed
 
 
-def _wstring(buffer, offset, length, endian):
+def _wstring4(buffer, offset, length, endian):
     units = np.frombuffer(buffer, dtype=endian + 'u4', count=length, offset=offset)
-    return units.astype('<u2').tobytes().decode('utf-16-le')
+    if length and units.max() > 0xFFFF:
+        raise ValueError('wstring unit exceeds 16 bits')
+    return units.astype('<u2').tobytes().decode('utf-16-le'), offset + length * 4
+
+
+def _wstring2(buffer, offset, length, endian):
+    if length % 2:
+        raise ValueError('Odd number of bytes in wstring')
+    units = np.frombuffer(buffer, dtype=endian + 'u2', count=length // 2, offset=offset)
+    return units.astype('<u2').tobytes().decode('utf-16-le'), offset + length
 
 
 @lru_cache(maxsize=128)
@@ -116,9 +126,13 @@ def compile_decoder(name, text):
     """Compile both byte orders once for a schema, without importing ROS."""
     definitions = _definitions(name, text)
     ids = {typename: i for i, typename in enumerate(definitions)}
-    decoders = {}
-    for endian in ('<', '>'):
-        namespace = {'_np': np, '_wstring': _wstring}
+    # RMWs write a wstring in two ways and the bag does not say which: units of 4 bytes with their
+    # count, or, rmw_cyclonedds_cpp since Lyrical, units of 2 bytes with the size in bytes.
+    bases = {base for fields in definitions.values() for _, base, _ in fields}
+    wstrings = (_wstring4, _wstring2) if 'wstring' in bases else (_wstring4,)
+    decoders = {'<': [], '>': []}
+    for endian, wstring in itertools.product(decoders, wstrings):
+        namespace = {'_np': np, '_wstring': wstring}
         lines = []
         for typename, fields in definitions.items():
             ident = ids[typename]
@@ -153,8 +167,7 @@ def compile_decoder(name, text):
                         emit(f'{target} = bytes(b[p:p + length - 1]).decode("utf-8")', indent)
                         emit('p += length', indent)
                     else:
-                        emit(f'{target} = _wstring(b, p, length, {endian!r})', indent)
-                        emit('p += length * 4', indent)
+                        emit(f'{target}, p = _wstring(b, p, length, {endian!r})', indent)
                 else:
                     if base not in ids:
                         raise ValueError(f'Missing dependent ros2msg definition: {base}')
@@ -195,20 +208,39 @@ def compile_decoder(name, text):
                 emit('p += 1')
             emit('return m, p')
         exec(compile('\n'.join(lines), '<ros2msg decoder>', 'exec'), namespace)
-        decoders[endian] = namespace[f'_d{ids[_canonical(name)]}']
+        decoders[endian].append(namespace[f'_d{ids[_canonical(name)]}'])
 
-    def decode(payload):
-        if len(payload) < 4 or bytes(payload[:2]) not in (b'\x00\x00', b'\x00\x01'):
-            raise ValueError('Expected XCDR1 plain CDR encapsulation (CDR_BE or CDR_LE)')
-        buffer = memoryview(payload).toreadonly()[4:]
+    def decode_with(decoder, buffer):
         try:
-            message, end = decoders['<' if payload[1] == 1 else '>'](buffer, 0)
+            message, end = decoder(buffer, 0)
         except (struct.error, OverflowError) as error:
             raise ValueError('Truncated CDR payload') from error
         except RecursionError as error:
             raise ValueError(f'CDR message {name} nests too deeply') from error
         if end > len(buffer):
             raise ValueError('Truncated CDR payload')
-        return message
+        return message, end
+
+    def decode(payload):
+        if len(payload) < 4 or bytes(payload[:2]) not in (b'\x00\x00', b'\x00\x01'):
+            raise ValueError('Expected XCDR1 plain CDR encapsulation (CDR_BE or CDR_LE)')
+        buffer = memoryview(payload).toreadonly()[4:]
+        first, *others = decoders['<' if payload[1] == 1 else '>']
+        if not others:
+            return decode_with(first, buffer)[0]
+        # The right layout ends at the end of the payload, up to its padding.
+        fallback = failure = None
+        for decoder in (first, *others):
+            try:
+                message, end = decode_with(decoder, buffer)
+            except ValueError as error:
+                failure = failure or error
+                continue
+            if len(buffer) - end < 4:
+                return message
+            fallback = message if fallback is None else fallback
+        if fallback is None:
+            raise failure
+        return fallback
 
     return decode

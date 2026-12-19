@@ -151,6 +151,9 @@ PyTorch.
   Embedded dependent definitions, all ROS message primitives, strings/wstrings,
   nested messages, fixed arrays, bounded/unbounded sequences, constants, and
   defaults are supported.
+- A wstring is read in both layouts that RMWs write: 4 bytes per UTF-16 unit, and
+  2 bytes per unit as rmw_cyclonedds_cpp writes since ROS 2 Lyrical. The bag does
+  not record the layout, so the one that fits the payload size is used.
 - IDL-only schemas, XCDR2, and parameter-list CDR are unsupported; `raw()` still
   exposes their bytes.
 - PointField datatypes 1-8 are supported.
