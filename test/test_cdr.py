@@ -28,6 +28,7 @@ from rosbag2_dataset._cdr import compile_decoder
 
 
 class CdrBuilder:
+
     def __init__(self, endian):
         self.endian = endian
         self.data = bytearray()

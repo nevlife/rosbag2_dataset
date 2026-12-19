@@ -229,6 +229,7 @@ def test_runtime_without_ros(write_bag, reference_events):
 import sys
 sys.path.insert(0, sys.argv[1])
 class NoRos:
+
     def find_spec(self, fullname, *args):
         if fullname.split('.')[0] in ('rclpy', 'rosbag2_py', 'sensor_msgs',
                                      'rosidl_runtime_py', 'yaml', 'torch', 'lz4'):
