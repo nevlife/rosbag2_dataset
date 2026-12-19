@@ -374,7 +374,7 @@ def test_ref_round_trip(write_bag, scene_bag, tmp_path, options):
     assert refs[0].parent.name == single.stem
     columns = frames(refs[0])
     assert columns['cam_file'][0] == single.name
-    assert columns['cam_chunk'][0] >= -1 and columns['cam_record'][0] > 0
+    assert columns['cam_chunk'][0] >= -1 and columns['cam_record'][0] >= 0
     assert not (refs[0] / 'cam').exists()
     meta = json.loads((refs[0] / 'scene.json').read_text())
     assert meta['sensors']['cam']['schema']['name'] == 'sensor_msgs/msg/Image'

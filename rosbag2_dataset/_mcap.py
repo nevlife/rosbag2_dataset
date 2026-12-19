@@ -253,7 +253,10 @@ class McapFile:
             elif opcode == 5:
                 self._message(buffer, record, pos, -1)
             elif opcode == 6 and record not in indexed_chunks:
-                self._scan_chunk(record)
+                first, last = struct.unpack_from('<QQ', buffer, pos)
+                # A chunk with first > last holds only definitions, which the summary repeats.
+                if not self.used_summary or first <= last:
+                    self._scan_chunk(record)
             elif opcode == 15:
                 break
 
@@ -377,7 +380,9 @@ class RecordStream:
                         body = stream.read(size)
                         if len(body) < size:
                             return
-                        if end_ns is not None and _U64.unpack_from(body)[0] >= end_ns:
+                        first, last = struct.unpack_from('<QQ', body)
+                        # A chunk without messages has first > last and says nothing about time.
+                        if end_ns is not None and end_ns <= first <= last:
                             return
                         yield from self._chunk(body, want)
                     elif opcode in (3, 4):

@@ -28,6 +28,7 @@ import pytest
 import rosbag2_dataset as dataset
 from rosbag2_dataset._mcap import MAGIC
 from rosbag2_dataset._mcap import McapFile
+from rosbag2_dataset._mcap import RecordStream
 from rosbag2_dataset.video import is_keyframe
 
 
@@ -151,6 +152,16 @@ def test_chunk_content_size_beyond_data(tmp_path):
     frame = frame[:4] + b'\xe0' + struct.pack('<Q', 1 << 50) + frame[6:]
     with pytest.raises(ValueError, match='Corrupt MCAP'):
         dataset.open(write(tmp_path, chunk('zstd', frame, len(data))))
+
+
+def test_chunk_without_messages_does_not_end_the_stream(tmp_path):
+    # MCAP 2.1 writes a chunk that holds only definitions, with the latest start and end time 0.
+    data = schema() + channel()
+    empty = struct.pack('<QQQI', 2**64 - 1, 0, len(data), 0) + string('')
+    empty += struct.pack('<Q', len(data)) + data
+    path = write(tmp_path, record(6, empty) + message(time=10) + message(time=20))
+    stream = RecordStream(path)
+    assert [time for _, time, _, _ in stream.messages(lambda *_: True, 15)] == [10, 20]
 
 
 def test_message_on_unknown_channel(tmp_path):
